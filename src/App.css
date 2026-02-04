@@ -266,6 +266,22 @@ input[type='file'] {
   align-items: flex-end;
 }
 
+.viewer-playback {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+}
+
+.viewer-playback button {
+  background: rgba(10, 12, 16, 0.85);
+  border: 1px solid #20232a;
+  color: #d9dbe4;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+
 .viewer-scale {
   background: rgba(10, 12, 16, 0.8);
   border: 1px solid #20232a;

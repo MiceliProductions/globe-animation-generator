@@ -19,6 +19,7 @@ type FlagRatioPreset = '3:2' | '2:1' | '5:3'
 type ImageFitMode = 'fill' | 'fit' | 'stretch'
 type ViewerScaleMode = 'fit' | '100' | 'custom'
 type TransparentExportFormat = 'webm' | 'png'
+type ExportType = 'video' | 'still'
 type ProjectPreset = 'custom' | '720p' | '1080p' | '4k'
 type PolePalette = 'bold' | 'pastel' | 'sunset'
 
@@ -72,6 +73,7 @@ type AppSnapshot = {
   exportWidth: number
   exportHeight: number
   exportPreset: ExportPreset
+  exportType: ExportType
   useProjectForExport: boolean
   transparentExport: boolean
   transparentExportFormat: TransparentExportFormat
@@ -147,6 +149,7 @@ type Preset = {
     exportWidth: number
     exportHeight: number
     exportPreset: ExportPreset
+    exportType: ExportType
     useProjectForExport: boolean
     lockSeamless: boolean
     pauseOnDrag: boolean
@@ -538,6 +541,7 @@ function App() {
   const [exportWidth, setExportWidth] = useState(1280)
   const [exportHeight, setExportHeight] = useState(720)
   const [exportPreset, setExportPreset] = useState<ExportPreset>('720p')
+  const [exportType, setExportType] = useState<ExportType>('video')
   const [useProjectForExport, setUseProjectForExport] = useState(true)
   const [transparentExport, setTransparentExport] = useState(false)
   const [transparentExportFormat, setTransparentExportFormat] =
@@ -561,6 +565,7 @@ function App() {
   const [viewerSize, setViewerSize] = useState({ width: 0, height: 0 })
   const [lastExportError, setLastExportError] = useState<string | null>(null)
   const [pngChunkSize, setPngChunkSize] = useState(200)
+  const [isPlaying, setIsPlaying] = useState(true)
   const [undoHistory, setUndoHistory] = useState<AppSnapshot[]>([])
   const [undoIndex, setUndoIndex] = useState(-1)
 
@@ -583,10 +588,12 @@ function App() {
     tiltY: 0,
     tiltZ: 0,
     pauseOnDrag: true,
+    isPlaying: true,
   })
   const pointerRef = useRef<{ x: number; y: number } | null>(null)
   const userRotationRef = useRef({ x: 0, y: 0 })
   const zoomRef = useRef(3.2)
+  const autoRotationRef = useRef(0)
   const draggingRef = useRef(false)
   const isSpacePressedRef = useRef(false)
   const dragModeRef = useRef<'rotate' | 'pan' | null>(null)
@@ -728,9 +735,9 @@ function App() {
       const delta = (time - lastTime) / 1000
       lastTime = time
       if (spinGroupRef.current && tiltGroupRef.current) {
-        const { speed, tiltX, tiltY, tiltZ, pauseOnDrag: pause } =
+        const { speed, tiltX, tiltY, tiltZ, pauseOnDrag: pause, isPlaying: playing } =
           animationSettingsRef.current
-        if (!(pause && draggingRef.current)) {
+        if (playing && !(pause && draggingRef.current)) {
           autoRotationY += THREE.MathUtils.degToRad(speed * delta)
         }
         tiltGroupRef.current.rotation.x =
@@ -739,6 +746,7 @@ function App() {
           THREE.MathUtils.degToRad(tiltY) + userRotationRef.current.y
         tiltGroupRef.current.rotation.z = THREE.MathUtils.degToRad(tiltZ)
         spinGroupRef.current.rotation.y = autoRotationY
+        autoRotationRef.current = autoRotationY
       }
       renderer.render(scene, camera)
       animationRef.current = requestAnimationFrame(animate)
@@ -880,6 +888,7 @@ function App() {
     exportWidth,
     exportHeight,
     exportPreset,
+    exportType,
     useProjectForExport,
     transparentExport,
     transparentExportFormat,
@@ -912,6 +921,10 @@ function App() {
   useEffect(() => {
     animationSettingsRef.current.pauseOnDrag = pauseOnDrag
   }, [pauseOnDrag])
+
+  useEffect(() => {
+    animationSettingsRef.current.isPlaying = isPlaying
+  }, [isPlaying])
 
   useEffect(() => {
     if (!globeRef.current) return
@@ -1411,6 +1424,7 @@ function App() {
     exportWidth,
     exportHeight,
     exportPreset,
+    exportType,
     useProjectForExport,
     transparentExport,
     transparentExportFormat,
@@ -1480,6 +1494,7 @@ function App() {
     setExportWidth(snapshot.exportWidth)
     setExportHeight(snapshot.exportHeight)
     setExportPreset(snapshot.exportPreset)
+    setExportType(snapshot.exportType)
     setUseProjectForExport(snapshot.useProjectForExport)
     setTransparentExport(snapshot.transparentExport)
     setTransparentExportFormat(snapshot.transparentExportFormat)
@@ -1709,7 +1724,9 @@ function App() {
     setIsExporting(true)
     setExportProgress(0)
     setLastExportError(null)
-    if (transparentExport && transparentExportFormat === 'png') {
+    if (exportType === 'still') {
+      setStatus('Preparing still export...')
+    } else if (transparentExport && transparentExportFormat === 'png') {
       setStatus('Preparing PNG export...')
     } else if (transparentExport) {
       setStatus('Preparing WebM export...')
@@ -1717,7 +1734,49 @@ function App() {
       setStatus('Preparing MP4 export...')
     }
 
+    let originalSize = new THREE.Vector2()
+    let originalPixelRatio = 1
+    let originalClearAlpha = 1
+    let originalBackground: THREE.Color | THREE.Texture | null = null
+
     try {
+      const renderer = rendererRef.current
+      const camera = cameraRef.current
+      const scene = sceneRef.current
+      const tiltGroup = tiltGroupRef.current
+      const spinGroup = spinGroupRef.current
+
+      renderer.getSize(originalSize)
+      originalPixelRatio = renderer.getPixelRatio()
+      originalClearAlpha = renderer.getClearAlpha()
+      originalBackground = scene.background
+
+      renderer.setPixelRatio(1)
+      renderer.setSize(exportWidth, exportHeight, false)
+      camera.aspect = exportWidth / exportHeight
+      camera.updateProjectionMatrix()
+
+      if (exportType === 'still') {
+        tiltGroup.rotation.x =
+          THREE.MathUtils.degToRad(tiltXDeg) + userRotationRef.current.x
+        tiltGroup.rotation.y =
+          THREE.MathUtils.degToRad(tiltYDeg) + userRotationRef.current.y
+        tiltGroup.rotation.z = THREE.MathUtils.degToRad(tiltZDeg)
+        spinGroup.rotation.y = autoRotationRef.current
+        renderer.render(scene, camera)
+        const blob = await new Promise<Blob>((resolve) => {
+          renderer.domElement.toBlob((value: Blob | null) => resolve(value ?? new Blob()), 'image/png')
+        })
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = 'animated-globe-still.png'
+        link.click()
+        URL.revokeObjectURL(url)
+        setStatus('Still export complete.')
+        return
+      }
+
       if (!ffmpegRef.current) {
         ffmpegRef.current = new FFmpeg()
       }
@@ -1732,23 +1791,6 @@ function App() {
           workerURL: coreURL,
         })
       }
-
-      const renderer = rendererRef.current
-      const camera = cameraRef.current
-      const scene = sceneRef.current
-      const tiltGroup = tiltGroupRef.current
-      const spinGroup = spinGroupRef.current
-
-      const originalSize = new THREE.Vector2()
-      renderer.getSize(originalSize)
-      const originalPixelRatio = renderer.getPixelRatio()
-      const originalClearAlpha = renderer.getClearAlpha()
-      const originalBackground = scene.background
-
-      renderer.setPixelRatio(1)
-      renderer.setSize(exportWidth, exportHeight, false)
-      camera.aspect = exportWidth / exportHeight
-      camera.updateProjectionMatrix()
 
       if (transparentExport) {
         renderer.setClearAlpha(0)
@@ -1861,12 +1903,6 @@ function App() {
         }
       }
 
-      renderer.setPixelRatio(originalPixelRatio)
-      renderer.setSize(originalSize.x, originalSize.y, false)
-      camera.aspect = originalSize.x / originalSize.y
-      camera.updateProjectionMatrix()
-      renderer.setClearAlpha(originalClearAlpha)
-      scene.background = originalBackground
       if (transparentExport && transparentExportFormat === 'png') {
         setStatus('PNG export complete.')
       } else if (transparentExport) {
@@ -1878,8 +1914,23 @@ function App() {
       const message = error instanceof Error ? error.message : String(error)
       console.error('Export failed:', error)
       setLastExportError(message)
-      setStatus('Export failed. Try lowering resolution or FPS.')
+      setStatus(
+        exportType === 'still'
+          ? 'Still export failed. Try lowering resolution.'
+          : 'Export failed. Try lowering resolution or FPS.',
+      )
     } finally {
+      if (rendererRef.current && cameraRef.current && sceneRef.current) {
+        const renderer = rendererRef.current
+        const camera = cameraRef.current
+        const scene = sceneRef.current
+        renderer.setPixelRatio(originalPixelRatio)
+        renderer.setSize(originalSize.x, originalSize.y, false)
+        camera.aspect = originalSize.x / originalSize.y
+        camera.updateProjectionMatrix()
+        renderer.setClearAlpha(originalClearAlpha)
+        scene.background = originalBackground
+      }
       setIsExporting(false)
       setTimeout(() => setStatus(null), 4000)
     }
@@ -1979,6 +2030,7 @@ function App() {
         exportWidth,
         exportHeight,
         exportPreset,
+        exportType,
         useProjectForExport,
         lockSeamless,
         pauseOnDrag,
@@ -2138,6 +2190,7 @@ function App() {
     setExportPreset(settings.exportPreset)
     setExportWidth(settings.exportWidth ?? 1280)
     setExportHeight(settings.exportHeight ?? 720)
+    setExportType(settings.exportType ?? 'video')
     setUseProjectForExport(settings.useProjectForExport ?? true)
     setLockSeamless(settings.lockSeamless)
     setPauseOnDrag(settings.pauseOnDrag)
@@ -2207,6 +2260,7 @@ function App() {
           exportWidth,
           exportHeight,
           exportPreset,
+          exportType,
           useProjectForExport,
           lockSeamless,
           pauseOnDrag,
@@ -2535,6 +2589,23 @@ function App() {
           <div className="accordion-body">
             <div className="card">
               <label>
+                Export type
+                <select
+                  value={exportType}
+                  onChange={(event) => setExportType(event.target.value as ExportType)}
+                >
+                  <option value="video">Video (loop)</option>
+                  <option value="still">Still image (PNG)</option>
+                </select>
+              </label>
+              {exportType === 'still' && (
+                <p className="muted">
+                  Still exports capture the current view. Pause the globe to lock a frame.
+                </p>
+              )}
+              {exportType === 'video' && (
+                <>
+              <label>
                 Loop duration (sec)
                 <input
                 type="number"
@@ -2558,75 +2629,81 @@ function App() {
               Estimated export: {exportEstimates.frames} frames (~
               {exportEstimates.rotationDuration.toFixed(1)}s for one rotation)
             </p>
-            <label>
-              Preset
-              <select
-                value={exportPreset}
-                onChange={(event) => handlePresetChange(event.target.value as ExportPreset)}
-                disabled={useProjectForExport}
+                </>
+              )}
+              <label>
+                Preset
+                <select
+                  value={exportPreset}
+                  onChange={(event) => handlePresetChange(event.target.value as ExportPreset)}
+                  disabled={useProjectForExport}
               >
                 <option value="custom">Custom</option>
                 <option value="720p">720p (1280x720)</option>
                 <option value="1080p">1080p (1920x1080)</option>
                 <option value="4k">4K (3840x2160)</option>
               </select>
-            </label>
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                checked={useProjectForExport}
-                onChange={(event) => setUseProjectForExport(event.target.checked)}
-              />
+              </label>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={useProjectForExport}
+                  onChange={(event) => setUseProjectForExport(event.target.checked)}
+                />
               Use project settings
             </label>
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                checked={transparentExport}
-                onChange={(event) => setTransparentExport(event.target.checked)}
-              />
-              Transparent export (WebM/PNG)
-            </label>
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                checked={lowMemoryMode}
-                onChange={(event) => setLowMemoryMode(event.target.checked)}
-              />
-              Low-memory preset (Chromebook-friendly)
-            </label>
-            {transparentExport && (
-              <label>
-                Transparent format
-                <select
-                  value={transparentExportFormat}
-                  onChange={(event) =>
-                    setTransparentExportFormat(event.target.value as TransparentExportFormat)
-                  }
-                >
-                  <option value="webm">WebM (alpha)</option>
-                  <option value="png">PNG sequence (zip)</option>
-                </select>
-              </label>
-            )}
-            {transparentExport && transparentExportFormat === 'webm' && (
-              <p className="warning">
-                WebM alpha is memory intensive and may fail on some systems. PNG
-                sequence is the most reliable option.
-              </p>
-            )}
-            {transparentExport && transparentExportFormat === 'png' && (
-              <label>
-                PNG chunk size (frames)
-                <input
-                  type="number"
-                  min="50"
-                  max="1000"
-                  value={pngChunkSize}
-                  onChange={(event) => setPngChunkSize(Number(event.target.value))}
-                />
-              </label>
-            )}
+              {exportType === 'video' && (
+                <>
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={transparentExport}
+                      onChange={(event) => setTransparentExport(event.target.checked)}
+                    />
+                    Transparent export (WebM/PNG)
+                  </label>
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={lowMemoryMode}
+                      onChange={(event) => setLowMemoryMode(event.target.checked)}
+                    />
+                    Low-memory preset (Chromebook-friendly)
+                  </label>
+                  {transparentExport && (
+                    <label>
+                      Transparent format
+                      <select
+                        value={transparentExportFormat}
+                        onChange={(event) =>
+                          setTransparentExportFormat(event.target.value as TransparentExportFormat)
+                        }
+                      >
+                        <option value="webm">WebM (alpha)</option>
+                        <option value="png">PNG sequence (zip)</option>
+                      </select>
+                    </label>
+                  )}
+                  {transparentExport && transparentExportFormat === 'webm' && (
+                    <p className="warning">
+                      WebM alpha is memory intensive and may fail on some systems. PNG
+                      sequence is the most reliable option.
+                    </p>
+                  )}
+                  {transparentExport && transparentExportFormat === 'png' && (
+                    <label>
+                      PNG chunk size (frames)
+                      <input
+                        type="number"
+                        min="50"
+                        max="1000"
+                        value={pngChunkSize}
+                        onChange={(event) => setPngChunkSize(Number(event.target.value))}
+                      />
+                    </label>
+                  )}
+                </>
+              )}
             <div className="row">
               <label>
                 Width
@@ -2767,6 +2844,11 @@ function App() {
             onPointerLeave={handlePointerUp}
             onWheel={handleWheel}
           />
+        </div>
+        <div className="viewer-playback">
+          <button type="button" onClick={() => setIsPlaying((prev) => !prev)}>
+            {isPlaying ? 'Pause' : 'Play'}
+          </button>
         </div>
         <div className="viewer-overlay">
           <div className="viewer-scale">
