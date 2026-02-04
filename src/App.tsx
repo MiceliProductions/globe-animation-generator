@@ -2039,12 +2039,13 @@ function App() {
     if (!file) return
     try {
       const text = await file.text()
-      const parsed = JSON.parse(text) as Preset[]
-      if (!Array.isArray(parsed)) {
-        setStatus('Preset import failed: invalid file format.')
+      const parsed = JSON.parse(text) as Preset[] | Preset
+      const list = Array.isArray(parsed) ? parsed : [parsed]
+      if (list.length === 0) {
+        setStatus('Preset import failed: empty file.')
         return
       }
-      const sanitized = parsed
+      const sanitized = list
         .filter((preset) => preset?.id && preset?.settings)
         .map((preset) => ({
           ...preset,
@@ -2053,6 +2054,10 @@ function App() {
           createdAt:
             typeof preset.createdAt === 'string' ? preset.createdAt : new Date().toISOString(),
         }))
+      if (sanitized.length === 0) {
+        setStatus('Preset import failed: invalid file format.')
+        return
+      }
       const nextPresets = [...sanitized, ...presets]
       setPresets(nextPresets)
       localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(nextPresets))
