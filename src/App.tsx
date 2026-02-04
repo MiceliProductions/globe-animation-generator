@@ -2031,7 +2031,8 @@ function App() {
       }
     }
 
-    setStatus('Sharing is not supported in this browser.')
+    handleSavePresetFile(preset)
+    setStatus('Sharing not supported here. Preset saved instead.')
     setTimeout(() => setStatus(null), 3000)
   }
 
