@@ -554,6 +554,7 @@ function App() {
   const [presetName, setPresetName] = useState('My Preset')
   const [presets, setPresets] = useState<Preset[]>([])
   const [activePresetId, setActivePresetId] = useState<string | null>(null)
+  const [shareStatusId, setShareStatusId] = useState<string | null>(null)
   const [presetStatusId, setPresetStatusId] = useState<string | null>(null)
   const [viewerScaleMode, setViewerScaleMode] = useState<ViewerScaleMode>('fit')
   const [viewerScale, setViewerScale] = useState(1)
@@ -2024,14 +2025,17 @@ function App() {
           text: 'Animated Globe preset',
           files: [file],
         })
+        setShareStatusId(preset.id)
+        setTimeout(() => setShareStatusId(null), 2000)
         return
       } catch {
-        // Ignore share cancellations
-        return
+        // Fall back to saving if share fails
       }
     }
 
     handleSavePresetFile(preset)
+    setShareStatusId(preset.id)
+    setTimeout(() => setShareStatusId(null), 2000)
     setStatus('Sharing not supported here. Preset saved instead.')
     setTimeout(() => setStatus(null), 3000)
   }
@@ -2726,8 +2730,12 @@ function App() {
                     <button type="button" onClick={() => handleSavePresetFile(preset)}>
                       Save
                     </button>
-                    <button type="button" onClick={() => handleSharePreset(preset)}>
-                      Share
+                    <button
+                      type="button"
+                      onClick={() => handleSharePreset(preset)}
+                      className={shareStatusId === preset.id ? 'pulse' : ''}
+                    >
+                      {shareStatusId === preset.id ? 'Saved' : 'Share'}
                     </button>
                     <button type="button" onClick={() => deletePreset(preset.id)}>
                       Delete
